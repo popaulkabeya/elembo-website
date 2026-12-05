@@ -162,7 +162,7 @@
         <div class="tools">
           <button class="icon-btn" id="copyBtn" type="button" data-t="copy">Copy BOQ</button>
           <button class="icon-btn" id="printBtn" type="button" data-t="print">Print / PDF</button>
-          <button class="icon-btn" id="resetBtn" type="button" data-t="reset">Restart</button>
+          <button class="icon-btn" id="resetBtn" type="button" data-t="reset">New audit</button>
         </div>
       </div>
       <div class="msgs" id="msgs" aria-live="polite"></div>
@@ -192,32 +192,41 @@
 <script>
 (function(){
   var API = 'https://ceo-assistant-production-acc6.up.railway.app/api/cctv-audit';
-  var MAX_IMGS = 4, MAX_SIDE = 1568, STORE = 'elembo-cctv-audit-v1';
+  var MAX_IMGS = 4, MAX_SIDE = 1568, STORE = 'elembo-cctv-audit-v2';
+  var RETRY_DELAYS = [2000, 5000, 12000], TIMEOUT_MS = 60000;
 
   var T = {
     en:{eyebrow:'Free CCTV audit',title:'Plan your CCTV system from your 3D plans',
       lead:'Send screenshots of your 3D model. Our assistant studies each zone with you and builds a complete technical bill of quantities. Free, no obligation.',
       s1:'<b>1.</b> Overall 3D view and goal',s2:'<b>2.</b> Dimensions and materials',s3:'<b>3.</b> Zone by zone analysis',s4:'<b>4.</b> Technical room and recording time',s5:'<b>5.</b> Your bill of quantities',
       note:'Images are used only for this study. The bill of quantities is technical only: our team sends the priced quote.',
-      who:'Elembo CCTV audit assistant',copy:'Copy BOQ',print:'Print / PDF',reset:'Restart',contact:'Talk to our team',drop:'Drop your 3D views here',
+      who:'Elembo CCTV audit assistant',copy:'Copy BOQ',print:'Print / PDF',reset:'New audit',contact:'Talk to our team',drop:'Drop your 3D views here',
+      back:'*Welcome back — your audit was restored. Continue where you left off, or press “New audit” to start over.*',
       ph:'Type your answer or add 3D views…',copied:'Copied',nothing:'No bill of quantities yet',
       confirmReset:'Start a new audit? The current conversation will be cleared.',
       tooMany:'You can send up to 4 images at a time.',badFile:'Only images (JPG, PNG, WebP) and videos (MP4, WebM, MOV) are accepted.',
       mFile:'📎 Add a file (image or video)',mPhoto:'📷 Take a photo',mVideo:'🎥 Record a video',
       badVideo:"This video could not be read. Please send 2 or 3 screenshots of it instead.",
       err:"I couldn't reach the assistant. Please try again, or email sales@elembotech.com.",
+      retrying:'Connection problem — retrying…',retryBtn:'Retry',
+      offlineWait:"You're offline. Your message will be sent as soon as the connection is back.",
+      tooBig:'Your attachments are too large. Remove an image or video and try again.',
       hello:"Hello and welcome! I'll help you study your site from your 3D plans, step by step, and build the full list of equipment you need.\n\nTo start, please send me:\n1. **An overall 3D view** of the building or floor (top or isometric view).\n2. **The type of site and your main goal** (home, warehouse, shop, office, mine site; general surveillance, faces, number plates, till or stock control)."},
     fr:{eyebrow:'Audit CCTV gratuit',title:'Concevez votre vidéosurveillance à partir de vos plans 3D',
       lead:"Envoyez des captures de votre modèle 3D. Notre assistant étudie chaque zone avec vous et établit la liste technique complète du matériel. Gratuit et sans engagement.",
       s1:'<b>1.</b> Vue 3D d’ensemble et objectif',s2:'<b>2.</b> Dimensions et matériaux',s3:'<b>3.</b> Analyse zone par zone',s4:'<b>4.</b> Local technique et durée d’enregistrement',s5:'<b>5.</b> Votre liste de matériel (BOQ)',
       note:"Les images servent uniquement à cette étude. Le BOQ est purement technique : notre équipe vous envoie ensuite le devis chiffré.",
-      who:'Assistant audit CCTV Elembo',copy:'Copier le BOQ',print:'Imprimer / PDF',reset:'Recommencer',contact:'Parler à notre équipe',drop:'Déposez vos vues 3D ici',
+      who:'Assistant audit CCTV Elembo',copy:'Copier le BOQ',print:'Imprimer / PDF',reset:'Nouvel audit',contact:'Parler à notre équipe',drop:'Déposez vos vues 3D ici',
+      back:'*Bon retour — votre audit a été retrouvé. Continuez là où vous en étiez, ou appuyez sur « Nouvel audit » pour repartir de zéro.*',
       ph:'Écrivez votre réponse ou ajoutez des vues 3D…',copied:'Copié',nothing:'Pas encore de BOQ',
       confirmReset:'Commencer un nouvel audit ? La conversation actuelle sera effacée.',
       tooMany:'Vous pouvez envoyer 4 images maximum à la fois.',badFile:"Seuls les images (JPG, PNG, WebP) et les vidéos (MP4, WebM, MOV) sont acceptées.",
       mFile:'📎 Joindre un fichier (image ou vidéo)',mPhoto:'📷 Prendre une photo',mVideo:'🎥 Filmer une vidéo',
       badVideo:"Impossible de lire cette vidéo. Envoyez plutôt 2 ou 3 captures d’écran.",
       err:"Je n’arrive pas à joindre l’assistant. Réessayez, ou écrivez à sales@elembotech.com.",
+      retrying:'Problème de connexion — nouvelle tentative…',retryBtn:'Réessayer',
+      offlineWait:'Vous êtes hors ligne. Votre message partira dès que la connexion revient.',
+      tooBig:'Vos pièces jointes sont trop lourdes. Retirez une image ou une vidéo et réessayez.',
       hello:"Bonjour et bienvenue ! Je vais vous aider, étape par étape, à étudier votre site à partir de vos plans 3D et à établir la liste complète du matériel.\n\nPour commencer, envoyez-moi :\n1. **Une vue 3D d’ensemble** du bâtiment ou de l’étage (vue de dessus ou isométrique).\n2. **Le type de lieu et votre objectif principal** (maison, entrepôt, boutique, bureau, site minier ; surveillance générale, visages, plaques d’immatriculation, contrôle de caisse ou de stock)."}
   };
 
@@ -227,12 +236,31 @@
   var pending = []; // data URLs en attente d'envoi
   var busy = false;
 
-  function load(){try{return JSON.parse(sessionStorage.getItem(STORE))}catch(e){return null}}
+  function load(){
+    try{
+      var s=JSON.parse(localStorage.getItem(STORE));
+      if(s && s.ts && Date.now()-s.ts > 30*24*3600*1000){localStorage.removeItem(STORE); return null;} // audit expiré (30 j)
+      return s;
+    }catch(e){return null}
+  }
   function save(){
-    // On ne garde que le texte en session (les images sont trop lourdes) ; le serveur
-    // reçoit les images de la session en cours tant que la page n'est pas rechargée.
-    try{sessionStorage.setItem(STORE, JSON.stringify({lang:state.lang, history:state.history.map(function(m){
-      return {role:m.role, content:m.content, n:(m.images||[]).length||m.n||0};})}))}catch(e){}
+    // Mémoire de conversation : texte ET images, pour reprendre l'audit à une visite suivante.
+    // localStorage est limité (~5 Mo) : au besoin, on retire les images les plus anciennes.
+    var slim=state.history.map(function(m){return {role:m.role, content:m.content, images:(m.images||[]).slice(), n:(m.images||[]).length||m.n||0}});
+    var payload={lang:state.lang, history:slim, ts:Date.now()};
+    try{
+      var s=JSON.stringify(payload), guard=0;
+      while(s.length>3800000 && guard<50){
+        var i, dropped=false;
+        for(i=0;i<slim.length;i++){if(slim[i].images.length){slim[i].images=[]; dropped=true; break;}}
+        if(!dropped) break;
+        s=JSON.stringify(payload); guard++;
+      }
+      localStorage.setItem(STORE, s);
+    }catch(e){
+      try{localStorage.setItem(STORE, JSON.stringify({lang:state.lang, ts:Date.now(), history:state.history.map(function(m){
+        return {role:m.role, content:m.content, n:(m.images||[]).length||m.n||0};})}))}catch(e2){}
+    }
   }
 
   function applyLang(){
@@ -361,27 +389,72 @@
     var text=input.value.trim(), imgs=pending.filter(Boolean);
     if(!text && !imgs.length) return;
     if(pending.length!==imgs.length) return; // une image est encore en préparation
-    busy=true; sendBtn.disabled=true;
-    var m={role:'user', content:text, images:imgs};
-    state.history.push(m); bubble('me', text, imgs);
+    state.history.push({role:'user', content:text, images:imgs});
+    bubble('me', text, imgs);
     input.value=''; autosize(); pending=[]; drawPending();
-    var typing=document.createElement('div'); typing.className='msg bot typing'; typing.innerHTML='<span></span><span></span><span></span>';
-    msgsEl.appendChild(typing); msgsEl.scrollTop=msgsEl.scrollHeight;
+    window.eTrack('cctv_audit_message',{images:imgs.length, turn:state.history.length});
+    save(); // le message est persisté AVANT l'envoi : une coupure ne le perd pas
+    deliver(0);
+  }
+
+  // ── Livraison résiliente : timeout, retries avec backoff, reprise online, bouton Réessayer ──
+  var statusEl=null, retryTimer=null, onlineH=null;
+  function setStatus(html){
+    clearStatus();
+    statusEl=document.createElement('div'); statusEl.className='msg bot'; statusEl.innerHTML=html;
+    msgsEl.appendChild(statusEl); msgsEl.scrollTop=msgsEl.scrollHeight; return statusEl;
+  }
+  function clearStatus(){
+    if(statusEl){statusEl.remove(); statusEl=null;}
+    if(retryTimer){clearTimeout(retryTimer); retryTimer=null;}
+    if(onlineH){window.removeEventListener('online',onlineH); onlineH=null;}
+  }
+  function deliver(attempt){
+    busy=true; sendBtn.disabled=true;
+    var t=T[state.lang];
+    if(!navigator.onLine){waitOnline(); return;}
+    setStatus('<div class="typing"><span></span><span></span><span></span></div>');
+    var ctrl=(typeof AbortController!=='undefined')?new AbortController():null;
+    var to=setTimeout(function(){if(ctrl)ctrl.abort()},TIMEOUT_MS);
     // L'accueil (étape 1) est affiché localement ; on le transmet au modèle pour le contexte.
     var payload=[{role:'user',content:state.lang==='fr'?'Bonjour':'Hello'},{role:'assistant',content:T[state.lang].hello}].concat(
       state.history.map(function(h){return {role:h.role, content:h.content||'', images:h.images||[]}}));
-    window.eTrack('cctv_audit_message',{images:imgs.length, turn:state.history.length});
-    fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:payload})})
-      .then(function(r){return r.json().catch(function(){return {}})})
-      .then(function(d){
-        typing.remove(); var reply=d.reply||T[state.lang].err;
-        state.history.push({role:'assistant',content:reply}); bubble('bot', reply);
-        if(/\|/.test(reply) && /BOQ|Quantit/i.test(reply)) window.eTrack('cctv_audit_boq',{});
-        save();
+    fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:payload}),signal:ctrl?ctrl.signal:undefined})
+      .then(function(r){
+        if(r.status===413) throw {noRetry:true, msg:t.tooBig};
+        if(!r.ok) throw {status:r.status};
+        return r.json();
       })
-      .catch(function(){typing.remove(); bubble('bot', T[state.lang].err)})
-      .then(function(){busy=false; sendBtn.disabled=false; input.focus()});
-    save();
+      .then(function(d){
+        if(!d || !d.reply) throw {status:0};
+        clearTimeout(to); clearStatus();
+        state.history.push({role:'assistant',content:d.reply}); bubble('bot', d.reply);
+        if(/\|/.test(d.reply) && /BOQ|Quantit/i.test(d.reply)) window.eTrack('cctv_audit_boq',{});
+        save(); busy=false; sendBtn.disabled=false; input.focus();
+      })
+      .catch(function(e){
+        clearTimeout(to);
+        if(e && e.noRetry){clearStatus(); bubble('bot', e.msg); busy=false; sendBtn.disabled=false; return;}
+        if(!navigator.onLine){waitOnline(); return;}
+        if(attempt<RETRY_DELAYS.length){
+          setStatus(esc(t.retrying));
+          var wait=(e && e.status===429) ? 15000 : RETRY_DELAYS[attempt];
+          retryTimer=setTimeout(function(){deliver(attempt+1)}, wait);
+        } else { showRetry(); }
+      });
+  }
+  function waitOnline(){
+    setStatus(esc(T[state.lang].offlineWait));
+    onlineH=function(){window.removeEventListener('online',onlineH); onlineH=null; deliver(0)};
+    window.addEventListener('online',onlineH);
+  }
+  function showRetry(){
+    var t=T[state.lang];
+    var el=setStatus('<p>'+esc(t.err)+'</p>');
+    var b=document.createElement('button'); b.type='button'; b.className='icon-btn'; b.style.marginTop='4px'; b.textContent=t.retryBtn;
+    b.onclick=function(){window.eTrack('cctv_audit_retry',{}); deliver(0)};
+    el.appendChild(b);
+    busy=false; sendBtn.disabled=false; // l'utilisateur peut aussi simplement envoyer un autre message
   }
 
   function autosize(){input.style.height='auto'; input.style.height=Math.min(input.scrollHeight,140)+'px'}
@@ -403,7 +476,7 @@
   ['dragleave','drop'].forEach(function(ev){chat.addEventListener(ev,function(e){e.preventDefault(); if(ev==='drop'||e.target===chat.querySelector('.drop')) chat.classList.remove('dragging')})});
   chat.addEventListener('drop',function(e){addFiles(e.dataTransfer.files)});
   document.querySelectorAll('.lang button').forEach(function(b){b.onclick=function(){state.lang=b.getAttribute('data-l'); applyLang(); render(); save()}});
-  $('resetBtn').onclick=function(){if(confirm(T[state.lang].confirmReset)){state.history=[]; pending=[]; drawPending(); save(); render()}};
+  $('resetBtn').onclick=function(){if(confirm(T[state.lang].confirmReset)){clearStatus(); busy=false; sendBtn.disabled=false; state.history=[]; pending=[]; drawPending(); save(); render()}};
   $('printBtn').onclick=function(){window.print()};
   $('copyBtn').onclick=function(){
     var b=this, last=state.history.slice().reverse().find(function(m){return m.role==='assistant' && /\|/.test(m.content)});
@@ -412,6 +485,12 @@
   };
 
   applyLang(); render();
+  // Mémoire de conversation : au retour, signaler que l'audit a été retrouvé,
+  // et si un message attendait sa réponse, proposer de le renvoyer.
+  if(state.history.length){
+    bubble('bot', T[state.lang].back);
+    if(state.history[state.history.length-1].role==='user') showRetry();
+  }
 })();
 </script>
 </body>
